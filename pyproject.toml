@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fusion-detection-tool"
+version = "0.1.0"
+description = "CLI toolkit for DNA/RNA fusion sequence analysis with feature extraction, training, and inference workflows."
+readme = "README_fusion_detection_tool.md"
+requires-python = ">=3.10"
+dependencies = [
+    "joblib>=1.3,<2",
+    "numpy>=1.26,<3",
+    "pandas>=2.2,<3",
+    "scikit-learn>=1.4,<2",
+    "torch>=2.2,<3",
+    "tqdm>=4.66,<5",
+    "xxhash>=3.5,<4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<9",
+]
+
+[project.scripts]
+fusion-extract-features = "features_selection:main"
+fusion-balance-dataset = "balance_dataset:main"
+fusion-train = "main_train:main"
+fusion-predict-fasta = "main_predict_fasta:main"
+fusion-predict-features = "main_predict_features:main"
+fusion-download-pretrained = "main_download_pretrained:main"
+fusion-train-pipeline-a = "pipeline_fusion_classification:main"
+fusion-train-pipeline-ab = "train_pipeline_classification_detection:main"
+
+[tool.setuptools]
+py-modules = [
+    "balance_dataset",
+    "feature_config",
+    "features_selection",
+    "main_download_pretrained",
+    "main_predict_fasta",
+    "main_predict_features",
+    "main_train",
+    "pipeline_fusion_classification",
+    "train_pipeline_classification_detection",
+]
