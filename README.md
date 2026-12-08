@@ -4,7 +4,7 @@ Alignment-free detection and characterisation of gene-fusion sequences from entr
 
 > G. Benevento, D. Malandrino, A. Ture, R. Zaccagnino. *Entropy Fusion DNA: An Interpretable Alignment-Free Framework for Gene-Fusion Sequence Classification and Characterization.* Manuscript under review.
 
-![EntropyFusionDNA pipeline](figures/fig1_pipeline_3d_complete (1).pdf)
+![EntropyFusionDNA pipeline](figure_pipeline.pdf)
 
 Every candidate sequence is described by **EDS31**, a fixed set of 31 entropy-derived descriptors. Three components use them:
 
@@ -28,16 +28,6 @@ As in v1, Detection can act as a gate: only sequences scoring above a threshold 
 - [Method details](#method-details)
 - [Repository structure](#repository-structure)
 - [Citation and license](#citation-and-license)
-
-## What changed since v1
-
-Version 2 is the code of the revised paper. The v1 toolkit (KNN Pipeline A, configurable feature extractor) remains available from the repository history; see [Previous version](#previous-version).
-
-- **Fixed descriptor set.** v1 could add k-mer frequencies, sequence length, compression and sketch features. v2 uses exactly the 31 entropy-derived descriptors evaluated in the paper. Sequence length is no longer a feature, because on the original benchmark length alone already reached an AUROC of about 0.66, a shortcut unrelated to fusion biology.
-- **Detection: KNN replaced by a feed-forward network.** On the controlled benchmark of the paper, the KNN reached an AUROC of about 0.79 on random splits but about 0.51 on gene-disjoint splits: it recognised sequences of genes already seen in training rather than fusions.
-- **Decoder retrained** with the protocol of the paper: inner-fold model selection, refit, and breakpoint as a relative position.
-- **New reference-guided decoder** for partner genes absent from training.
-- **Group-aware model selection.** `--group-col` keeps genes (or gene pairs or communities) apart between inner training and validation folds.
 
 ## Installation
 
