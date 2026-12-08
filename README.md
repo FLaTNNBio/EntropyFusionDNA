@@ -4,7 +4,9 @@ Alignment-free detection and characterisation of gene-fusion sequences from entr
 
 > G. Benevento, D. Malandrino, A. Ture, R. Zaccagnino. *Entropy Fusion DNA: An Interpretable Alignment-Free Framework for Gene-Fusion Sequence Classification and Characterization.* Manuscript under review.
 
-[figure_pipeline.pdf](figure_pipeline.pdf)
+![EntropyFusionDNA pipeline](pipeline.png)
+
+*Vector version: [figure_pipeline.pdf](figure_pipeline.pdf)*
 
 Every candidate sequence is described by **EDS31**, a fixed set of 31 entropy-derived descriptors. Three components use them:
 
@@ -211,7 +213,6 @@ EntropyFusionDNA/
 │   └── cli/                # fusion-* commands
 ├── dataset/smoke_5k_stratified.csv
 ├── examples/make_demo_data.py
-├── figures/pipeline.png
 ├── tests/
 ├── pyproject.toml
 ├── requirements.txt
