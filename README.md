@@ -217,11 +217,6 @@ EntropyFusionDNA/
 ├── requirements.txt
 └── environment.yml
 ```
-
-## Previous version
-
-The v1 toolkit (KNN Pipeline A, PyTorch Pipeline B, configurable features, `main_*.py` scripts) is the code of the originally submitted manuscript. It is kept under the tag `v1.0` (see the *Releases* / *Tags* page). To use it: `git checkout v1.0`.
-
 ## Citation and license
 
 If you use this software, please cite the paper above (full reference to be added on publication). Released under the MIT License. GENCODE data are subject to their own terms of use.
