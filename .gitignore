@@ -1,16 +1,18 @@
 __pycache__/
 *.py[cod]
-
 .pytest_cache/
-.test_tmp/
+*.egg-info/
+build/
 
+# models, banks and outputs
 artifacts/
-artifactssmoke_a/
+models/
+bank/
+demo/
+results/
+*.pt
+*.npy
 
-fusion_detection_tool.egg-info/
-
+# data: only the sample is versioned
 dataset/*
 !dataset/smoke_5k_stratified.csv
-
-complete_fusion_dataset_WITH_CHIMERAS.csv
-complete_fusion_dataset_WITH_CHIMERAS.zip

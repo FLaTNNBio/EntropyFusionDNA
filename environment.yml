@@ -1,0 +1,15 @@
+# conda env create -f environment.yml && conda activate entropyfusion
+# Versions used for the paper: Python 3.12, numpy 2.4.2, pandas 2.3.3, scikit-learn 1.8.0, torch 2.10.0 (CUDA 13.0).
+name: entropyfusion
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy>=2.0
+  - pandas>=2.2
+  - scikit-learn>=1.5
+  - pip
+  - pip:
+      # GPU build for CUDA 13.0; for another CUDA version or CPU only, see https://pytorch.org
+      - --extra-index-url https://download.pytorch.org/whl/cu130
+      - torch>=2.4

@@ -1,826 +1,239 @@
-# Fusion Detection Tool
+# EntropyFusionDNA
 
-A command-line toolkit for **DNA/RNA fusion sequence analysis** based on engineered sequence features and two complementary machine-learning pipelines.
+Alignment-free detection and characterisation of gene-fusion sequences from entropy-derived descriptors.
 
-This repository lets you:
+> G. Benevento, D. Malandrino, A. Ture, R. Zaccagnino. *Entropy Fusion DNA: An Interpretable Alignment-Free Framework for Gene-Fusion Sequence Classification and Characterization.* Manuscript under review.
 
-- extract numerical features from **CSV** or **FASTA** sequence data,
-- optionally balance labeled datasets by **random undersampling**,
-- train a **binary fusion classifier** (**Pipeline A**),
-- train a **fusion partner + breakpoint predictor** (**Pipeline B** within the A+B workflow),
-- run inference directly from **FASTA** files,
-- run inference from **precomputed feature tables**,
-- download pretrained artifacts from a manifest file.
+![EntropyFusionDNA pipeline](figures/pipeline.png)
 
-## Overview
+Every candidate sequence is described by **EDS31**, a fixed set of 31 entropy-derived descriptors. Three components use them:
 
-The tool is organized around two prediction stages.
+| Component | What it predicts | Model |
+|---|---|---|
+| **Detection network** (formerly Pipeline A) | probability that the sequence is a fusion | feed-forward network on EDS31 |
+| **Closed-set Decoder** (formerly Pipeline B) | 5′ and 3′ partner genes (top-5) and breakpoint | multi-task network on EDS31; names only genes seen in training |
+| **Reference-guided decoder** (new) | 5′ and 3′ partner genes and junction | no training: windows of the sequence are matched to a bank of annotated transcripts, so it also names **genes that never occur in the training data** |
 
-### Pipeline A — fusion detection
-Pipeline A is a **KNN-based binary classifier** trained on extracted sequence features. It predicts whether a sequence is likely to be a fusion event.
+As in v1, Detection can act as a gate: only sequences scoring above a threshold are passed to the decoders. The input is a transcript-derived candidate sequence (for example an assembled chimeric transcript), not sequencing reads.
 
-Typical output columns include:
+## Contents
 
-- `pipeline_a_proba`
-- `pipeline_a_pred_default`
-- `pipeline_a_pred_high`
-- `pipeline_a_pred_low`
+- [What changed since v1](#what-changed-since-v1)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Reference-guided decoding](#reference-guided-decoding)
+- [Data formats](#data-formats)
+- [Command reference](#command-reference)
+- [Python API](#python-api)
+- [Method details](#method-details)
+- [Repository structure](#repository-structure)
+- [Citation and license](#citation-and-license)
 
-### Pipeline B — fusion characterization
-Pipeline B is a **PyTorch neural network** used in the A+B workflow to predict:
+## What changed since v1
 
-- the most likely **gene 1** partner,
-- the most likely **gene 2** partner,
-- the **relative breakpoint**,
-- the **absolute breakpoint** when sequence length is available.
+Version 2 is the code of the revised paper. The v1 toolkit (KNN Pipeline A, configurable feature extractor) remains available from the repository history; see [Previous version](#previous-version).
 
-Typical output columns include:
-
-- `pipeline_b_gene1_topK`
-- `pipeline_b_gene2_topK`
-- `pipeline_b_rel_bp_pred`
-- `pipeline_b_abs_bp_pred`
-
-### Combined A+B workflow
-In combined mode, Pipeline A acts as a **gate** before Pipeline B. Only rows whose Pipeline A score passes a chosen threshold are forwarded to Pipeline B.
-
-The output includes:
-
-- `pipeline_ab_called`
-
-When `pipeline_ab_called = 0`, Pipeline B columns are typically left as `NaN`.
-
----
-
-## Repository structure
-
-```text
-fusion_detection_tool/
-├── .gitignore
-├── balance_dataset.py
-├── features_selection.py
-├── main_download_pretrained.py
-├── main_predict_fasta.py
-├── main_predict_features.py
-├── main_train.py
-├── pipeline_fusion_classification.py
-└── train_pipeline_classification_detection.py
-```
-
-### Script summary
-
-- `features_selection.py`  
-  Extracts engineered sequence features from CSV or FASTA inputs.
-
-- `balance_dataset.py`  
-  Randomly undersamples labeled datasets.
-
-- `pipeline_fusion_classification.py`  
-  Lower-level training script for **Pipeline A** only.
-
-- `train_pipeline_classification_detection.py`  
-  Lower-level training script for the full **A+B** workflow from a features CSV.
-
-- `main_train.py`  
-  Main training orchestrator. It can start from a raw CSV, a FASTA file plus metadata CSV, or a precomputed features CSV. It can also optionally balance the dataset before training.
-
-- `main_predict_fasta.py`  
-  Extracts features from a FASTA file and runs prediction with Pipeline A, Pipeline B, or combined A+B.
-
-- `main_predict_features.py`  
-  Runs prediction starting from an already computed features CSV.
-
-- `main_download_pretrained.py`  
-  Downloads pretrained model bundles from a local or remote manifest JSON.
-
----
-
-## Requirements
-
-### Python
-This codebase uses modern Python syntax such as `str | Path`, so **Python 3.10+** is recommended.
-
-### Core dependencies
-Install the main dependencies with:
-
-```bash
-pip install -r requirements.txt
-```
-
-### Optional dependencies
-For extra functionality or better performance:
-
-```bash
-pip install xxhash
-```
-
-Notes:
-
-- `tqdm` is used for progress bars.
-- `joblib` is used for serialization and some parallel workloads.
-- `xxhash` improves sketch/hash feature performance when sketch-based features are enabled.
-
----
+- **Fixed descriptor set.** v1 could add k-mer frequencies, sequence length, compression and sketch features. v2 uses exactly the 31 entropy-derived descriptors evaluated in the paper. Sequence length is no longer a feature, because on the original benchmark length alone already reached an AUROC of about 0.66, a shortcut unrelated to fusion biology.
+- **Detection: KNN replaced by a feed-forward network.** On the controlled benchmark of the paper, the KNN reached an AUROC of about 0.79 on random splits but about 0.51 on gene-disjoint splits: it recognised sequences of genes already seen in training rather than fusions.
+- **Decoder retrained** with the protocol of the paper: inner-fold model selection, refit, and breakpoint as a relative position.
+- **New reference-guided decoder** for partner genes absent from training.
+- **Group-aware model selection.** `--group-col` keeps genes (or gene pairs or communities) apart between inner training and validation folds.
 
 ## Installation
 
-Clone the repository and move into it:
+Python 3.10 or later.
 
 ```bash
-git clone <your-repo-url>
-cd <your-repo-folder>
+git clone https://github.com/FLaTNNBio/EntropyFusionDNA.git
+cd EntropyFusionDNA
+pip install -e .              # installs the fusion-* commands
 ```
 
-Install the package in editable mode:
+Alternatively, `conda env create -f environment.yml && conda activate entropyfusion` creates an environment with Python 3.12 and PyTorch built for CUDA 13.0; then run `pip install -e .`. A GPU is used automatically when available (`--device` forces `cpu` or `cuda`). The sample data below train in about a minute on a CPU.
 
-```bash
-pip install -e .
-```
-
-Then check the available options:
-
-```bash
-python main_train.py --help
-python main_predict_fasta.py --help
-python main_predict_features.py --help
-```
-
-You can also use the installed CLI entry points:
-
-```bash
-fusion-train --help
-fusion-predict-fasta --help
-fusion-predict-features --help
-```
-
-To run the automatic test suite:
+Run the tests:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## Release validation
+## Quick start
 
-Before publishing, the repository was smoke-tested locally with:
+The repository includes one sample dataset, `dataset/smoke_5k_stratified.csv`. It contains 2,500 fusions and 2,500 non-fusion chimeras from the original benchmark, with columns `sequence,label,gene1,gene2,junction_point`. It is meant as a smoke test: scores on it do not reproduce the controlled benchmark of the paper.
 
-- `python -m unittest discover -s tests -v`
-- `python main_train.py --help`
-- `python main_predict_fasta.py --help`
-- `python main_predict_features.py --help`
-- `python balance_dataset.py --help`
-- `python features_selection.py --help`
-- `python pipeline_fusion_classification.py --help`
-- `python train_pipeline_classification_detection.py --help`
-- `python main_download_pretrained.py --help`
-- end-to-end smoke runs for feature extraction, balancing, Pipeline A training, A-only prediction, A+B prediction, and minimal lower-level A+B training
-- editable install verification with the packaged CLI entry points such as `fusion-train` and `fusion-predict-fasta`
+```bash
+# 1. EDS31 once, reused by the next steps (optional: every tool can compute it)
+fusion-extract-eds --input dataset/smoke_5k_stratified.csv --out artifacts/smoke_eds.tsv --n-jobs 4
 
-## Sample data included in the repository
+# 2. Detection network (validation folds keep 5' genes apart)
+fusion-train-detector --input dataset/smoke_5k_stratified.csv --features artifacts/smoke_eds.npy \
+    --group-col gene1 --out artifacts/detector.pt
 
-To keep the GitHub repository lightweight, the repository includes only one sample dataset:
+# 3. Closed-set Decoder (uses the rows with label 1)
+fusion-train-decoder --input dataset/smoke_5k_stratified.csv --features artifacts/smoke_eds.npy \
+    --out artifacts/decoder.pt
 
-- `dataset/smoke_5k_stratified.csv`
+# 4. Prediction on new sequences (FASTA or table)
+fusion-predict --input query.fasta --out results/predictions.tsv \
+    --detector artifacts/detector.pt --decoder artifacts/decoder.pt
+```
 
-The larger raw datasets, derived feature tables, and generated artifacts are intentionally excluded from version control.
+Each `fusion-*` command can also be run as `python -m entropyfusion.cli.<name>`, where `<name>` is `extract_eds`, `train_detector`, `train_decoder`, `build_reference_bank` or `predict`.
 
----
+## Reference-guided decoding
+
+The closed-set Decoder can only answer with genes it saw in training. The reference-guided decoder needs a **reference bank** instead: the EDS31 of every 240-nt window of a set of annotated transcripts, built once.
+
+```bash
+# GENCODE v19 protein-coding transcripts, as in the paper:
+# https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_19/gencode.v19.pc_transcripts.fa.gz
+fusion-build-bank --transcripts gencode.v19.pc_transcripts.fa.gz --out bank/
+
+fusion-predict --input query.fasta --out results/predictions.tsv \
+    --detector artifacts/detector.pt --decoder artifacts/decoder.pt --bank bank/
+```
+
+- **Building the bank.** The bank takes a few minutes to build and about 0.4 GB on disk. Any other transcript set works: a FASTA whose header holds the gene name (`--gene-field`, default the 6th `|` field as in GENCODE), or a table with columns `transcript_id, gene, sequence`. The paper's bank had 1,424,456 windows from 19,857 genes. The count depends on the transcripts given as input.
+- **Speed.** Decoding a few sequences on a CPU is fast. For thousands of sequences against the full bank, a GPU is recommended.
+
+**Synthetic demo** (no download): `python examples/make_demo_data.py --out demo` writes a small transcriptome, training tables and candidates. Half of the candidates join genes absent from training, and `demo/candidates_truth.tsv` gives the true partners:
+
+```bash
+fusion-train-detector --input demo/train_detection.tsv --group-col pair --out demo/detector.pt
+fusion-train-decoder  --input demo/train_decoder.tsv --out demo/decoder.pt
+fusion-build-bank     --transcripts demo/transcripts.fa --out demo/bank
+fusion-predict --input demo/candidates.fa --out demo/predictions.tsv \
+    --detector demo/detector.pt --decoder demo/decoder.pt --bank demo/bank --decode-all
+```
 
 ## Data formats
 
-## 1. Raw training CSV
-When using `main_train.py --input-type csv`, the required columns depend on the selected pipeline.
+**Training tables** are CSV or TSV (optionally gzipped), as in v1:
 
-### For `--pipeline a`
-Required columns:
-
-- `sequence`
-- `label`
-
-### For `--pipeline ab`
-Required columns:
-
-- `sequence`
-- `label`
-- `gene1`
-- `gene2`
-- `junction_point`
-
-Example for full A+B training:
+| Tool | Required columns |
+|---|---|
+| `fusion-train-detector` | `sequence`, `label` (1 = fusion, 0 = non-fusion) |
+| `fusion-train-decoder` | `sequence`, `gene1` (5′ partner), `gene2` (3′ partner), `junction_point` (length of the 5′ part, nt); rows with `label` = 0 are ignored if a `label` column exists |
 
 ```csv
 sequence,label,gene1,gene2,junction_point
-ACGTACGTACGTACGT,1,GENE_A,GENE_B,8
-TGCATGCATGCATGCA,0,GENE_X,GENE_Y,7
+ACGTACGT...,1,GENE_A,GENE_B,812
+TGCATGCA...,0,GENE_X,GENE_Y,640
 ```
 
-## 2. FASTA + metadata for training
-`main_train.py` also supports `--input-type fasta`.
+Other columns are allowed. `--sequence-col` and `--id-col` handle other column names.
 
-In this mode:
+**Query sequences** can be FASTA (`>id` header) or a table with a sequence column.
 
-- the FASTA file provides the sequences,
-- a separate metadata CSV provides labels and any extra training columns,
-- FASTA `seq_id` values are matched against a metadata column specified by `--metadata-id-col`.
+**Valid sequences.** EDS31 is defined for A, C, G and T only. Sequences with other symbols (for example N) are skipped, with a message and a `note` in the prediction output. v1 removed those symbols instead.
 
-The metadata CSV must contain at least:
+**Prediction output** is `.tsv`, `.csv` or `.json`, chosen by the extension:
 
-### For `--pipeline a`
-- the ID column used for matching, for example `seq_id`
-- `label`
+| Column | Meaning |
+|---|---|
+| `fusion_score`, `called` | Detection score and call at `--threshold` (−1 if not scored) |
+| `decoder_gene5`, `decoder_gene3` | closed-set Decoder, top-5 genes, best first |
+| `decoder_bp_rel`, `decoder_bp_nt` | predicted breakpoint, relative and in nucleotides |
+| `ref_gene5`, `ref_gene3` | reference-guided partners |
+| `ref_cut`, `ref_vote_score` | estimated junction (nt) and number of agreeing windows (−1 if not decoded) |
+| `ref_gene5_top5`, `ref_gene3_top5` | top-5 genes of the windows ending and starting at the junction |
+| `note` | why a sequence was not scored or decoded |
 
-### For `--pipeline ab`
-- the ID column used for matching, for example `seq_id`
-- `label`
-- `gene1`
-- `gene2`
-- `junction_point`
+With `--detector`, only sequences with `fusion_score` ≥ `--threshold` (default 0.5) are decoded; `--decode-all` decodes everything.
 
-Example FASTA:
+## Command reference
 
-```fasta
->sample_001
-ACGTACGTACGTACGT
->sample_002
-TGCATGCATGCATGCA
+| Command | Purpose | Main options |
+|---|---|---|
+| `fusion-extract-eds` | EDS31 table (+ `.npy`) | `--input`, `--out`, `--n-jobs` |
+| `fusion-train-detector` | train the Detection network | `--input`, `--out`, `--features`, `--label-col`, `--group-col`, `--seed`, `--device` |
+| `fusion-train-decoder` | train the closed-set Decoder | `--input`, `--out`, `--features`, `--group-col`, `--seed`, `--device` |
+| `fusion-build-bank` | build the reference bank | `--transcripts`, `--out`, `--gene-field` |
+| `fusion-predict` | run any combination of the three components | `--input`, `--out`, `--detector`, `--decoder`, `--bank`, `--threshold`, `--decode-all`, `--topk`, `--prior`, `--device` |
+
+Every command prints its full help with `--help`. Each trained model is saved as a single `.pt` file containing the weights, the standardisation statistics and the settings. A `.selection.json` file next to it lists the inner-fold result of every setting tried.
+
+## Python API
+
+```python
+from entropyfusion.eds import eds_matrix
+from entropyfusion.detection import Detector
+from entropyfusion.decoder import Decoder
+from entropyfusion.reference import ReferenceBank, decode
+
+X = eds_matrix(sequences)                                   # (n, 31), ACGT sequences
+p = Detector.load("artifacts/detector.pt").predict_proba(X) # fusion scores
+d = Decoder.load("artifacts/decoder.pt").predict(X)         # d["gene1"], d["gene2"] (top-5), d["bp"]
+bank = ReferenceBank.load("bank/")
+partners = decode(bank, sequences, prior_rel_bp=d["bp"])    # dicts with gene5, gene3, cut, ...
 ```
 
-Example metadata CSV for A+B:
+## Method details
 
-```csv
-seq_id,label,gene1,gene2,junction_point
-sample_001,1,GENE_A,GENE_B,8
-sample_002,0,GENE_X,GENE_Y,7
-```
+**EDS31** (`entropyfusion/eds.py`) groups 31 descriptors, in bits:
 
-## 3. Features CSV for training
-A features CSV is a table that already contains engineered feature columns.
+- Shannon and Rényi-2 entropy of the base composition (2);
+- mutual information between bases τ positions apart, τ = 1…5 (5);
+- per-base resolved mutual information rMI_A/C/G/T at the same lags (20);
+- GC content (1);
+- 3-, 4- and 5-mer richness on at most 1,000 sampled positions (3).
 
-Required columns depend on the selected pipeline:
+Frequencies are plug-in estimates from the lag-τ joint table, so for each τ the MI equals the sum of the four rMI terms.
 
-### For `--pipeline a`
-- `label`
+**Detection network** (`entropyfusion/detection.py`):
 
-### For `--pipeline ab`
-- `label`
-- `gene1`
-- `gene2`
-- `junction_point`
+- architecture 31 → h₁ → h₂ → 1 with ReLU and dropout 0.2 / 0.1;
+- AdamW (weight decay 1e-4), binary cross-entropy, batch 256;
+- at most 40 epochs, early stopping with patience 6.
 
-Extra metadata columns are allowed.
+Settings (h₁, h₂) ∈ {(128, 64), (64, 32)} × learning rate ∈ {1e-3, 3e-4} are compared by the mean AUROC over 3 inner folds. The best setting is refitted on all training data for the median best inner epoch. Inputs are standardised with training statistics.
 
-## 4. FASTA input for inference
-`main_predict_fasta.py` takes a FASTA file, extracts the features internally, and runs prediction.
+**Closed-set Decoder** (`entropyfusion/decoder.py`):
 
-Typical FASTA-derived metadata columns preserved in the feature table may include:
+- architecture 31 → 384 → 192 → 128 with BatchNorm, ReLU and dropout 0.4 / 0.3;
+- three heads: 5′ gene, 3′ gene (softmax over the training genes) and relative breakpoint;
+- loss ½(CE₅′ + CE₃′) + ½ MSE, Adam;
+- learning rate ∈ {1e-4, 1e-3, 1e-2}, chosen by the mean validation loss over 3 inner folds;
+- at most 80 epochs, patience 10, batch 256; refit for the median best inner epoch;
+- trained on fusions only.
 
-- `seq_id`
-- `description`
-- `fasta_header`
+Validation genes unseen in the inner training fold are masked from the cross-entropy terms.
 
-## 5. Features CSV for inference
-`main_predict_features.py` takes a precomputed features CSV and skips feature extraction.
+**Reference-guided decoder** (`entropyfusion/reference.py`):
 
-This is useful when:
+- *Bank.* EDS31 of every 240-nt window (stride 120, plus the final window) of the reference transcripts, standardised with the bank's own mean and SD.
+- *Nearest gene.* A query window takes the gene of its nearest bank window (Euclidean distance). Its top-5 are the first five distinct genes among the 64 nearest windows.
+- *Tiling.* The candidate sequence is tiled with 240-nt windows at stride 60.
+- *Junction.* For each cut c = 240 + 60j, the score counts the windows left of c that agree on their majority gene A, plus the windows right of c that agree on their majority gene B. The junction is the best-scoring cut. Ties go to the cut closest to the Decoder's breakpoint, or to the training median with `--prior median`.
+- *Output.* A and B are the predicted partners.
+- *Limit.* Sequences shorter than 480 nt are not decoded.
 
-- features were already generated offline,
-- you want faster repeated inference,
-- you want strict control over the exact feature table being scored.
-
-The input features CSV must contain the feature columns expected by the trained artifact. Extra metadata columns are usually preserved in the output.
-
----
-
-## Feature extraction
-
-`features_selection.py` can be used as a standalone script to generate feature tables from CSV or FASTA inputs.
-
-Supported feature families include:
-
-- Shannon and Rényi entropy
-- mutual information across different lags (`tau`)
-- resolved mutual information
-- GC content
-- canonical k-mer frequencies
-- optional compression-derived features
-- sequence length
-- optional sketch/hash-based features
-
-### Example: extract features from a CSV
-
-```bash
-python features_selection.py \
-  --input data/train.csv \
-  --output data/train_features.csv \
-  --input-format csv \
-  --sequence-col sequence \
-  --label-col label \
-  --tau-list 1,2,3,4,5 \
-  --k-list 3,4,5
-```
-
-### Example: extract features from a FASTA file
-
-```bash
-python features_selection.py \
-  --input data/query.fasta \
-  --output data/query_features.csv \
-  --input-format fasta \
-  --tau-list 1,2,3,4,5 \
-  --k-list 3,4,5
-```
-
-### Common extraction options
-
-- `--keep-N` keeps `N` bases during cleaning.
-- `--include-compression` adds compression-based features.
-- `--include-sketch` adds sketch/hash-based features.
-- `--k-sketch`, `--n-hash`, `--sketch-stride`, `--sketch-window` control sketch features.
-- `--min-len` discards sequences shorter than a threshold.
-- `--n-jobs` enables parallel processing where supported.
-
----
-
-## Dataset balancing
-
-`balance_dataset.py` performs **random undersampling** while preserving the original columns.
-
-Supported strategies:
-
-- `minority`: every class is reduced to the minority class size
-- `fixed`: every class is reduced to `--target-count`
-
-### Example: balance to the minority class
-
-```bash
-python balance_dataset.py \
-  --input data/train_features.csv \
-  --output data/train_features_balanced.csv \
-  --label-col label \
-  --strategy minority
-```
-
-### Example: balance to a fixed class size
-
-```bash
-python balance_dataset.py \
-  --input data/train_features.csv \
-  --output data/train_features_balanced.csv \
-  --label-col label \
-  --strategy fixed \
-  --target-count 5000
-```
-
----
-
-## Training with `main_train.py`
-
-This is the recommended training entry point for most users.
-
-It can:
-
-1. read a raw CSV, a FASTA+metadata pair, or a features CSV,
-2. extract features when needed,
-3. optionally balance the dataset,
-4. train either **Pipeline A** or **A+B**,
-5. save artifacts under a single output directory.
-
-## Training examples
-
-### Train Pipeline A from a raw CSV
-
-```bash
-python main_train.py \
-  --input data/train.csv \
-  --input-type csv \
-  --artifact-root artifacts/run_a \
-  --pipeline a
-```
-
-### Train A+B from a raw CSV
-
-```bash
-python main_train.py \
-  --input data/train.csv \
-  --input-type csv \
-  --artifact-root artifacts/run_ab \
-  --pipeline ab \
-  --device auto
-```
-
-### Train Pipeline A from FASTA + metadata
-
-```bash
-python main_train.py \
-  --input data/train.fasta \
-  --input-type fasta \
-  --metadata-csv data/train_metadata.csv \
-  --metadata-id-col seq_id \
-  --artifact-root artifacts/run_a_fasta \
-  --pipeline a
-```
-
-### Train A+B from FASTA + metadata
-
-```bash
-python main_train.py \
-  --input data/train.fasta \
-  --input-type fasta \
-  --metadata-csv data/train_metadata.csv \
-  --metadata-id-col seq_id \
-  --artifact-root artifacts/run_ab_fasta \
-  --pipeline ab \
-  --device auto
-```
-
-### Train from an existing features table
-
-```bash
-python main_train.py \
-  --input data/train_features.csv \
-  --input-type features \
-  --artifact-root artifacts/run_ab_features \
-  --pipeline ab
-```
-
-### Train with balancing enabled
-
-```bash
-python main_train.py \
-  --input data/train.csv \
-  --input-type csv \
-  --artifact-root artifacts/run_ab_balanced \
-  --pipeline ab \
-  --balance \
-  --balance-strategy minority
-```
-
-## Important `main_train.py` options
-
-### Input handling
-
-- `--input`
-- `--input-type {csv,features,fasta}`
-- `--artifact-root`
-- `--sequence-col`
-- `--label-col`
-- `--metadata-csv`
-- `--metadata-id-col`
-
-### Feature extraction
-
-- `--tau-list`
-- `--k-list`
-- `--keep-N`
-- `--include-compression`
-- `--include-sketch`
-- `--k-sketch`
-- `--n-hash`
-- `--sketch-stride`
-- `--sketch-window`
-- `--min-len`
-- `--n-jobs`
-- `--no-progress`
-
-### Balancing
-
-- `--balance`
-- `--balance-strategy {minority,fixed}`
-- `--balance-target-count`
-
-### Common training parameters
-
-- `--seed`
-- `--test-size`
-- `--val-size`
-- `--device {auto,cpu,cuda}`
-
-### Pipeline A parameters
-
-- `--a-n-neighbors`
-- `--a-p`
-- `--a-weights`
-- `--a-n-jobs`
-- `--target-recall-low`
-- `--a-n-boot`
-- `--a-boot-seed`
-- `--a-no-bootstrap`
-
-### Pipeline B / A+B parameters
-
-- `--epochs-b`
-- `--patience-b`
-- `--batch-size`
-- `--w-gene`
-- `--w-bp`
-- `--hidden-grid`
-- `--dropout-grid`
-- `--lr-grid`
-- `--topk-list`
-- `--b-n-boot`
-- `--b-boot-seed`
-
-### What `main_train.py` writes
-
-Typical outputs include:
-
-- `intermediates/train_raw_from_fasta.csv` when training starts from FASTA
-- `intermediates/train_features.csv`
-- `intermediates/train_features_balanced.csv` when balancing is enabled
-- `preprocessing_summary.json`
-- `pipeline_a/` and optionally `pipeline_b/` artifact directories
-
----
-
-## Advanced training entry points
-
-If you want more control, you can run the lower-level training scripts directly.
-
-### Train Pipeline A only from a features CSV
-
-```bash
-python pipeline_fusion_classification.py \
-  --features-csv data/train_features.csv \
-  --artifact-dir artifacts/pipeline_a
-```
-
-### Train the full A+B workflow from a features CSV
-
-```bash
-python train_pipeline_classification_detection.py \
-  --features-csv data/train_features.csv \
-  --artifact-root artifacts/pipeline_ab \
-  --device auto
-```
-
----
-
-## Prediction from FASTA with `main_predict_fasta.py`
-
-Use this script when you have raw sequences in FASTA format and want the tool to extract features internally.
-
-Supported modes:
-
-- `--pipeline a`
-- `--pipeline b`
-- `--pipeline ab`
-
-### Predict with Pipeline A only
-
-```bash
-python main_predict_fasta.py \
-  --input-fasta data/query.fasta \
-  --pipeline a \
-  --pipeline-a-artifact-dir artifacts/run_a/pipeline_a \
-  --output results/query_pipeline_a.csv
-```
-
-### Predict with Pipeline B only
-
-```bash
-python main_predict_fasta.py \
-  --input-fasta data/query.fasta \
-  --pipeline b \
-  --pipeline-b-artifact-dir artifacts/run_ab/pipeline_b \
-  --topk 5 \
-  --device auto \
-  --output results/query_pipeline_b.csv
-```
-
-### Predict with combined A+B
-
-```bash
-python main_predict_fasta.py \
-  --input-fasta data/query.fasta \
-  --pipeline ab \
-  --pipeline-a-artifact-dir artifacts/run_ab/pipeline_a \
-  --pipeline-b-artifact-dir artifacts/run_ab/pipeline_b \
-  --a-threshold low \
-  --topk 5 \
-  --device auto \
-  --output results/query_pipeline_ab.csv
-```
-
-### Save extracted features and metadata
-
-```bash
-python main_predict_fasta.py \
-  --input-fasta data/query.fasta \
-  --pipeline ab \
-  --pipeline-a-artifact-dir artifacts/run_ab/pipeline_a \
-  --pipeline-b-artifact-dir artifacts/run_ab/pipeline_b \
-  --features-out results/query_features.csv \
-  --metadata-out results/query_metadata.json \
-  --output results/query_predictions.csv
-```
-
-### Important `main_predict_fasta.py` options
-
-- `--input-fasta`
-- `--output`
-- `--features-out`
-- `--metadata-out`
-- `--pipeline {a,b,ab}`
-- `--pipeline-a-artifact-dir`
-- `--pipeline-b-artifact-dir`
-- `--a-threshold {default,high,low}`
-- `--a-threshold-value`
-- `--topk`
-- `--device {cpu,cuda,auto}`
-- `--feature-config-root` to explicitly point to a training artifact root or config JSON
-- all feature extraction options such as `--tau-list`, `--k-list`, `--include-sketch`, and `--include-compression`
-
-When available, `main_predict_fasta.py` now reuses the feature extraction configuration saved during `main_train.py` automatically by reading `preprocessing_summary.json` from the training artifacts. Explicit CLI flags still override the saved configuration.
-
----
-
-## Prediction from precomputed features with `main_predict_features.py`
-
-Use this script when the feature table is already available and you want to skip feature extraction.
-
-Supported modes:
-
-- `--pipeline a`
-- `--pipeline b`
-- `--pipeline ab`
-
-### Predict with Pipeline A only
-
-```bash
-python main_predict_features.py \
-  --input-features data/query_features.csv \
-  --pipeline a \
-  --pipeline-a-artifact-dir artifacts/run_a/pipeline_a \
-  --output results/query_features_pipeline_a.csv
-```
-
-### Predict with Pipeline B only
-
-```bash
-python main_predict_features.py \
-  --input-features data/query_features.csv \
-  --pipeline b \
-  --pipeline-b-artifact-dir artifacts/run_ab/pipeline_b \
-  --topk 5 \
-  --device auto \
-  --output results/query_features_pipeline_b.csv
-```
-
-### Predict with combined A+B
-
-```bash
-python main_predict_features.py \
-  --input-features data/query_features.csv \
-  --pipeline ab \
-  --pipeline-a-artifact-dir artifacts/run_ab/pipeline_a \
-  --pipeline-b-artifact-dir artifacts/run_ab/pipeline_b \
-  --a-threshold low \
-  --topk 5 \
-  --device auto \
-  --output results/query_features_pipeline_ab.csv \
-  --metadata-out results/query_features_pipeline_ab_meta.json
-```
-
-### Important `main_predict_features.py` options
-
-- `--input-features`
-- `--output`
-- `--metadata-out`
-- `--pipeline {a,b,ab}`
-- `--pipeline-a-artifact-dir`
-- `--pipeline-b-artifact-dir`
-- `--a-threshold {default,high,low}`
-- `--a-threshold-value`
-- `--topk`
-- `--device {cpu,cuda,auto}`
-
-### Output formats
-
-Both prediction entry points support:
-
-- `.csv`
-- `.tsv`
-- `.json`
-
-If `--output` is omitted, a default filename is inferred from the input name.
-
----
-
-## Threshold control in A+B mode
-
-In combined mode, Pipeline A decides which rows are sent to Pipeline B.
-
-You can choose one of the stored thresholds:
-
-- `--a-threshold default`
-- `--a-threshold high`
-- `--a-threshold low`
-
-Or provide a custom numeric threshold:
-
-```bash
---a-threshold-value 0.72
-```
-
-When `--a-threshold-value` is provided, it overrides `--a-threshold`.
-
----
-
-## Pretrained models
-
-`main_download_pretrained.py` downloads pretrained bundles from a **manifest JSON**.
-
-The manifest can be:
-
-- a local JSON file passed with `--manifest`,
-- a remote URL,
-- or a file named `pretrained_models_manifest.json` placed next to the script.
-
-### List available bundles
-
-```bash
-python main_download_pretrained.py \
-  --manifest pretrained_models_manifest.json \
-  --list
-```
-
-### Download a bundle
-
-```bash
-python main_download_pretrained.py \
-  --manifest pretrained_models_manifest.json \
-  --bundle pipeline_ab \
-  --output-dir artifacts/pretrained
-```
-
-### Common options
-
-- `--force`
-- `--no-verify-sha256`
-- `--metadata-out`
-
----
-
-## Typical artifact layout
-
-The exact contents depend on the workflow, but a typical A+B training run may look like this:
+## Repository structure
 
 ```text
-artifacts/run_ab/
-├── intermediates/
-│   ├── train_raw_from_fasta.csv
-│   ├── train_features.csv
-│   └── train_features_balanced.csv
-├── pipeline_a/
-│   ├── ...
-├── pipeline_b/
-│   ├── ...
-└── preprocessing_summary.json
+EntropyFusionDNA/
+├── entropyfusion/
+│   ├── eds.py              # EDS31 descriptors
+│   ├── detection.py        # Detection network
+│   ├── decoder.py          # closed-set Decoder
+│   ├── reference.py        # reference bank and reference-guided decoding
+│   ├── data.py             # input tables, inner folds
+│   └── cli/                # fusion-* commands
+├── dataset/smoke_5k_stratified.csv
+├── examples/make_demo_data.py
+├── figures/pipeline.png
+├── tests/
+├── pyproject.toml
+├── requirements.txt
+└── environment.yml
 ```
 
-The internal contents of `pipeline_a/` and `pipeline_b/` depend on the lower-level training scripts and may include model weights, scalers, metadata JSON files, tuning summaries, and prediction tables.
+## Previous version
 
----
+The v1 toolkit (KNN Pipeline A, PyTorch Pipeline B, configurable features, `main_*.py` scripts) is the code of the originally submitted manuscript. It is kept under the tag `v1.0` (see the *Releases* / *Tags* page). To use it: `git checkout v1.0`.
 
-## Practical notes
+## Citation and license
 
-- `main_train.py` launches sibling scripts such as `pipeline_fusion_classification.py` and `train_pipeline_classification_detection.py`, so keep those files in the same repository folder.
-- For inference, the feature columns used at prediction time should match the feature set expected by the trained artifact.
-- For A+B training, labels plus partner and breakpoint annotations are required.
-- For FASTA-based training, make sure FASTA sequence identifiers match the metadata ID column exactly.
+If you use this software, please cite the paper above (full reference to be added on publication). Released under the MIT License. GENCODE data are subject to their own terms of use.
 
----
-
-## Quick start
-
-### 1. Train A+B from a raw CSV
-
-```bash
-python main_train.py \
-  --input data/train.csv \
-  --input-type csv \
-  --artifact-root artifacts/run_ab \
-  --pipeline ab \
-  --device auto
-```
-
-### 2. Predict from FASTA
-
-```bash
-python main_predict_fasta.py \
-  --input-fasta data/query.fasta \
-  --pipeline ab \
-  --pipeline-a-artifact-dir artifacts/run_ab/pipeline_a \
-  --pipeline-b-artifact-dir artifacts/run_ab/pipeline_b \
-  --output results/query_predictions.csv
-```
-
-### 3. Predict from precomputed features
-
-```bash
-python main_predict_features.py \
-  --input-features data/query_features.csv \
-  --pipeline ab \
-  --pipeline-a-artifact-dir artifacts/run_ab/pipeline_a \
-  --pipeline-b-artifact-dir artifacts/run_ab/pipeline_b \
-  --output results/query_predictions_from_features.csv
-```
+Contact: Gerardo Benevento, gbenevento@unisa.it
